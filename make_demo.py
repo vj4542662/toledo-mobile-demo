@@ -21,7 +21,11 @@ reps = [
     (r"K \+ '/' \+ l\.fullImageUrl", 'l.fullImageUrl'),
     # no hidden frames to the real KURT or Alma sites from the demo
     (r'function refreshKurt\(force\) \{', 'function refreshKurt(force) { if (TEST) return;'),
-    (r'function openAlma\(href, tile\) \{', 'function openAlma(href, tile) { if (TEST) return __TM_GO__(href);'),
+    # Sport > Mijn: no hidden frame to the real KU Leuven Sport site, the demo hands over Lotte's sportkaart
+    (r"f\.src = SPORT_SITE \+ '/\?tm=sbridge';", "if (TEST && W.__TM_SPORT_ME__) { frame = f; setTimeout(() => done(W.__TM_SPORT_ME__()), 500); return; } f.src = SPORT_SITE + '/?tm=sbridge';"),
+    # the maker's name stays out of the demo
+    (r"Jeremy's ", "the maker's "),
+    (r'Gemaakt met behulp van AI door [^.]+\. ', 'Gemaakt met behulp van AI door een student. '),
 ]
 for pat, new in reps:
     js, n = re.subn(pat, new, js)

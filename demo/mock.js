@@ -5,7 +5,7 @@
   const W = window;
   W.__TM_TEST__ = true;
   if (/[?&]upd=1\b/.test(location.search)) W.__TM_UPD_TEST__ = true;
-  const KU = /^(toledo\.kuleuven\.be|ultra\.edu\.kuleuven\.cloud|kurt3\.ghum\.kuleuven\.be|icts-p-toledo-journey\.cloud\.icts\.kuleuven\.be|raw\.githubusercontent\.com|webwsp\.aps\.kuleuven\.be)$/;
+  const KU = /^(toledo\.kuleuven\.be|ultra\.edu\.kuleuven\.cloud|kurt3\.ghum\.kuleuven\.be|www\.alma\.be|icts-p-toledo-journey\.cloud\.icts\.kuleuven\.be|raw\.githubusercontent\.com|webwsp\.aps\.kuleuven\.be)$/;
   const HOME = 'https://toledo.kuleuven.be/portal/';
   const fakeBase = () => new URLSearchParams(location.search).get('u') || HOME;
   const fake = () => new URL(fakeBase() + location.hash);
@@ -36,7 +36,9 @@
       if (!pk) return null;
       u = new URL(`https://ultra.edu.kuleuven.cloud/ultra/courses/${pk}/outline${u.hash}`);
     }
-    if (/webwsp|githubusercontent/.test(u.hostname)) return null;
+    if (/githubusercontent/.test(u.hostname)) return null;
+    if (/webwsp/.test(u.hostname) && u.searchParams.get('tm') !== 'attest') return null;
+    if (/alma\.be/.test(u.hostname) && !/^\/nl\/restaurants/.test(u.pathname)) return null;
     if (/ultra\.edu/.test(u.hostname) && !/^\/ultra\//.test(u.pathname)) return null;
     if (/toledo\.kuleuven/.test(u.hostname) && !/^\/portal/.test(u.pathname)) return null;
     if (/kurt3/.test(u.hostname) && /^\/(login|check-in)/.test(u.pathname)) return null;
@@ -52,9 +54,9 @@
         : /githubusercontent|github\.com/.test(s) ? 'Hier installeer je de update in Userscripts. In de demo kan dat niet.'
           : /maps\.|google\./.test(s) ? 'Dit opent de route in Kaarten.'
             : /bbcswebdav|\.pdf|download/.test(s) ? 'Hier opent het bestand (pdf, slides…) meteen op je gsm.'
-              : /alma\.be/.test(s) ? 'Alma toont het menu van vandaag. Dat werkt in de echte app, niet in de demo.'
+              : /alma\.be/.test(s) ? 'Dit opent de gewone website van Alma.'
                 : /print\./.test(s) ? 'Printen werkt in de echte app, niet in de demo.'
-                  : /usc\.|sport/.test(s) ? 'Sport werkt in de echte app, niet in de demo.'
+                  : /usc\.|sport/.test(s) ? 'Inschrijven en huren doe je op de site van KU Leuven Sport. In de demo kan dat niet.'
                     : /limo|lib\.kuleuven|kuleuven\.primo|exlibris/.test(s) ? 'LIMO (de bib-catalogus) werkt in de echte app, niet in de demo.'
                       : /attest|kuloket/.test(s) ? 'Attesten werkt in de echte app, niet in de demo.'
               : 'Dit opent een pagina buiten de demo.';
@@ -242,11 +244,12 @@
   const ls = (k, v) => { try { localStorage.setItem('tm4:' + k, JSON.stringify(v)); } catch (_) {} };
   const lsg = (k) => { try { return JSON.parse(localStorage.getItem('tm4:' + k)); } catch (_) { return null; } };
   const seedKey = 'tm4demo:seed';
-  const fresh = (() => { try { return localStorage.getItem(seedKey) !== ymd(NOW) + 'v8'; } catch (_) { return true; } })();
+  const fresh = (() => { try { return localStorage.getItem(seedKey) !== ymd(NOW) + 'v9'; } catch (_) { return true; } })();
   if (fresh) {
     try { Object.keys(localStorage).filter((k) => k.startsWith('tm4')).forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch (_) {}
     ls('p:agenda', { ts: NOW - 40 * 60e3, v: { lessons, exams, range: [ymd(mon0), ymd(addD(mon0, 7 * 14))], ver: 2 } });
     ls('p:study', { ts: NOW - 50 * 60e3, v: { study, isp } });
+    ls('alma:fav', ['alma-2', 'alma-1', 'alma-3']);
     ls('p:rn', ME.rn);
     ls('p:resSeen', rel2);
     ls('p:done', { [by('HAW26F').pk]: ['_702_1'] });
@@ -258,7 +261,7 @@
     ]);
     ls('kurt:mates', [{ uid: 'R0812345', email: 'jonas.maes@student.kuleuven.be' }, { uid: 'R0823456', email: 'emma.declercq@student.kuleuven.be' }, { uid: 'R0834567', email: 'youssef.elamrani@student.kuleuven.be' }]);
     ls('kurt:gsubj', 'Groepswerk marketing');
-    try { localStorage.setItem('tm4:ver', JSON.stringify(W.__TM_VER__ || '')); localStorage.setItem(seedKey, ymd(NOW) + 'v8'); } catch (_) {}
+    try { localStorage.setItem('tm4:ver', JSON.stringify(W.__TM_VER__ || '')); localStorage.setItem(seedKey, ymd(NOW) + 'v9'); } catch (_) {}
   }
   // course links go straight to the course (no sign-in step in between)
   ls('p:ultraok', Date.now());
@@ -374,6 +377,23 @@
       return { location: { unit: l.unit }, zone: { name: z.z[1] }, floorPlan: { floorPlanUrl: `img/fp-${zid === 13 ? 'b' : zid % 2 ? 'a' : 'c'}.png`, floorPlanWidth: 900, floorPlanHeight: 1200 },
         availabilities: LAYOUT(zid).map((s) => { const rid = resId(zid, s.n); const booked = mine.some((x) => x.resourceId === rid && x.startDate === d); return { resourceId: rid, resourceName: seatName(l, s.n), positionX: s.x, positionY: s.y, availableHours: booked ? 0 : freeHours(zid, s.n, d, h, closeH(l)) }; }) };
     }
+    if (p === '/resourceavailabilities' && !q.get('startTime')) {
+      // the whole day (the "Uren aanpassen" sheet): your own booking, a few taken hours, the rest free
+      const rid = Number(q.get('resourceId')), d = q.get('startDate');
+      if (rid < 1000) { const lid = Math.floor(rid / 100); const r = GROUP_ROOMS(lid).find((x) => x.id === rid) || GROUP_ROOMS(lid)[0]; return { availabilities: [{ id: rid, name: r.name, unit: libOf(lid).unit, slotAllocation: roomAlloc(lid, rid, d), maxDurationMinutes: 240 }] }; }
+      const z = zoneOf(Math.floor(rid / 1000)) || zoneOf(11);
+      const l = z.l, n = rid % 1000;
+      const mine = getRes().find((x) => x.resourceId === rid && x.startDate === d);
+      const ms = mine ? Number(mine.startTime.slice(0, 2)) : -1, me = mine ? (Number(mine.endTime.slice(0, 2)) || 24) : -1;
+      let s = '';
+      for (let i = 0; i < 24; i++) {
+        if (i < openH(l) || i >= closeH(l)) s += 'C';
+        else if (i >= ms && i < me) s += 'B';
+        else if (i === ms - 2 || i === me + 3 || (rnd(rid + i * 13) < 0.18 && Math.abs(i - ms) > 1 && Math.abs(i - me) > 1)) s += 'B';
+        else s += 'A';
+      }
+      return { availabilities: [{ id: rid, name: seatName(l, n), unit: l.unit, slotAllocation: s, maxDurationMinutes: 600, tags: [] }] };
+    }
     if (p === '/resourceavailabilities') {
       const rid = Number(q.get('resourceId')), d = q.get('startDate'), h = Number(String(q.get('startTime')).slice(0, 2));
       const z = zoneOf(Math.floor(rid / 1000)) || zoneOf(11);
@@ -399,6 +419,16 @@
       return null;
     }
     if (p === '/reservations' && method === 'GET') return getRes();
+    if ((m = /^\/reservations\/([^/]+)$/.exec(p)) && method === 'GET') {
+      const r = getRes().find((x) => x.id === decodeURIComponent(m[1]));
+      return r ? Object.assign({ subject: r.resourceName, purpose: '', participants: [{ uid: ME.rn.toUpperCase(), email: ME.email }], slotResolutionMinutes: 60 }, r) : null;
+    }
+    if (p === '/reservations' && method === 'PUT') {
+      const list = getRes();
+      const r = list.find((x) => x.id === body.id);
+      if (r) { r.startDate = body.startDate; r.startTime = body.startTime; r.endDate = body.endDate; r.endTime = body.endTime; setRes(list); }
+      return { ok: true };
+    }
     if (p === '/reservations' && method === 'POST') {
       const list = getRes();
       list.push({ id: 'r' + Date.now(), resourceId: body.resourceId, resourceName: (body.summary && /\*\*(.+?)\*\*/.exec(body.summary[0]) || [])[1] || body.resourceName, startDate: body.startDate, startTime: body.startTime, endDate: body.endDate, endTime: body.endTime, status: 'Booked' });
@@ -480,6 +510,157 @@
     return undefined;
   }
 
+  /* ================================================================ Groepswerken (Blackboard groups) */
+  const PEOPLE = {
+    _777_1: ['Lotte', 'Vermeulen'], _801_1: ['Ines', 'Wouters'], _802_1: ['Lucas', 'Vandenberghe'], _803_1: ['Jonas', 'Maes'],
+    _804_1: ['Fien', 'Claes'], _805_1: ['Arne', 'Peeters'], _806_1: ['Sara', 'El Amrani'],
+  };
+  const mailOf = (id) => { const p = PEOPLE[id]; return p ? `${p[0]}.${p[1].replace(/\s+/g, '')}`.toLowerCase() + '@student.kuleuven.be' : ''; };
+  const GROUPS = {
+    _90104_1: { sets: [{ id: '_gs1_1', title: 'Paper merkanalyse' }], groups: [
+      { id: '_g41_1', title: 'Groep 7', groupSetId: '_gs1_1', isSelfEnrolledAllowed: true, description: { rawText: 'Paper: merkanalyse van een Belgisch bedrijf. Indienen via Toledo, één inzending per groep.' }, memberships: ['_777_1', '_801_1', '_802_1', '_803_1'].map((userId) => ({ userId })) },
+      { id: '_g42_1', title: 'Groep 8', groupSetId: '_gs1_1', memberships: [{ userId: '_806_1' }] },
+    ] },
+    _90106_1: { sets: [{ id: '_gs2_1', title: 'Groepsopdracht dashboard' }], groups: [
+      { id: '_g61_1', title: 'Team Excel 3', groupSetId: '_gs2_1', description: { rawText: 'Bouw samen een dashboard in Excel. Deadline in de agenda.' }, memberships: ['_777_1', '_804_1', '_805_1'].map((userId) => ({ userId })) },
+    ] },
+    _90103_1: { sets: [{ id: '_gs3_1', title: 'Project regressie' }], groups: [
+      { id: '_g31_1', title: 'Projectgroep 1', groupSetId: '_gs3_1', isShowSignUp: true, signUpSheet: { name: 'Project regressie', enrollmentStartDate: new Date(NOW - 2 * 864e5).toISOString(), enrollmentEndDate: new Date(addD(TODAY, 4) + 23 * H).toISOString() }, memberships: [] },
+    ] },
+  };
+  function ultraMore(path) {
+    let m;
+    if ((m = /^\/learn\/api\/v1\/courses\/(_\d+_\d+)\/groups$/.exec(path))) return { results: (GROUPS[m[1]] || { groups: [] }).groups };
+    if ((m = /^\/learn\/api\/v1\/courses\/(_\d+_\d+)\/groupsets$/.exec(path))) return { results: (GROUPS[m[1]] || { sets: [] }).sets };
+    if ((m = /^\/learn\/api\/v1\/users\/(_\d+_\d+)$/.exec(path))) { const p = PEOPLE[m[1]] || ['Student', '']; return { id: m[1], givenName: p[0], familyName: p[1], emailAddress: mailOf(m[1]) }; }
+    return undefined;
+  }
+
+  /* ================================================================ Sport (KU Leuven Sport, Delcom API) */
+  const SPORTS = [
+    // name, from, to, room, max, days (0 = sunday), walk-in, course
+    ['Badminton (alle niveaus)', '12:00', '13:00', 'Sporthal 1', 24, [1, 2, 3, 4, 5]],
+    ['Spinning (alle niveaus)', '12:15', '13:00', 'Spinningzaal', 18, [1, 3, 5]],
+    ['Yoga (alle niveaus)', '17:30', '18:30', 'Danszaal', 20, [1, 3, 4]],
+    ['Bootcamp (gevorderd)', '18:00', '19:00', 'Buitenterrein', 25, [2, 4]],
+    ['Volleybal (recreatief)', '19:00', '20:30', 'Sporthal 2', 24, [1, 3]],
+    ['Zumba (alle niveaus)', '20:00', '21:00', 'Danszaal', 30, [2, 4]],
+    ['Klimmen (beginners)', '19:00', '21:00', 'Klimzaal', 12, [2], false, true],
+    ['Zwemmen', '07:30', '09:00', 'Zwembad', 0, [1, 2, 3, 4, 5], true],
+    ['Fitness', '08:00', '22:00', 'Fitnesszaal', 0, [1, 2, 3, 4, 5], true],
+    ['Fitness', '10:00', '17:00', 'Fitnesszaal', 0, [0, 6], true],
+    ['Badminton (alle niveaus)', '10:00', '12:00', 'Sporthal 1', 24, [6]],
+    ['Yoga (alle niveaus)', '10:30', '11:30', 'Danszaal', 20, [0, 6]],
+    ['Zwemmen', '10:00', '12:30', 'Zwembad', 0, [0, 6], true],
+    ['Volleybal (recreatief)', '14:00', '15:30', 'Sporthal 2', 24, [6]],
+    ['Klimmen', '14:00', '18:00', 'Klimzaal', 0, [0, 6], true],
+    ['Badminton voor personeel (alle niveaus)', '12:30', '13:30', 'Sporthal 2', 16, [2, 4]],
+  ];
+  const sportList = (() => {
+    const out = [];
+    for (let i = 0; i < 15; i++) {
+      const day = addD(TODAY, i), wd = new Date(day).getDay();
+      SPORTS.forEach(([n, f, t, room, max, days, walk, course], k) => {
+        if (!days.includes(wd)) return;
+        const s = at(day, +f.slice(0, 2), +f.slice(3)), e = at(day, +t.slice(0, 2), +t.slice(3));
+        const id = 50000 + i * 100 + k;
+        const r = rnd(id);
+        const free = walk ? null : r < 0.18 ? 0 : Math.max(1, Math.round(r * max * 0.7));
+        out.push({ id, startDate: new Date(s).toISOString(), endDate: new Date(e).toISOString(), availableParticipantCount: free, maxParticipants: max || null, courseId: course ? 77 : null,
+          linkedProduct: { description: n, translations: [{ language: 'nl', description: n }], noReservationAllowed: !!walk }, product: { description: room } });
+      });
+    }
+    return out;
+  })();
+  // Lotte is signed up for two sessions
+  const SPORT_MINE = sportList.filter((b) => /^(Yoga|Badminton \(alle)/.test(b.linkedProduct.description) && b.availableParticipantCount).slice(1, 3);
+  W.__TM_SPORT_ME__ = () => ({
+    ok: true, me: { id: 1, fn: ME.first, ln: ME.last, group: 'Student', card: '' },
+    subs: [{ n: 'Sportkaart studenten', until: new Date(YEAR + 1, 8, 20).getTime(), start: new Date(YEAR, 8, 21).getTime(), off: false }],
+    mine: SPORT_MINE.map((b) => ({ id: b.id, s: Date.parse(b.startDate), e: Date.parse(b.endDate), n: b.linkedProduct.description.replace(/\s*\(.*\)$/, ''), lvl: (/\((.*)\)/.exec(b.linkedProduct.description) || [])[1] || '', staff: false, room: b.product.description, free: b.availableParticipantCount, max: b.maxParticipants, walk: false, course: false, mine: 1 })),
+  });
+  const FIELDS = [[501, 'Padel', 3, 12], [502, 'Tennis outdoor', 4, 8], [503, 'Tafeltennis', 6, 4], [504, 'Beachvolley indoor', 2, 16]];
+  function sport(path, q) {
+    if (path === '/bookings/schedule-bookings') return { data: sportList };
+    if (path === '/public/tags') return { data: FIELDS.map(([id, n]) => ({ id, description_nl: n })) };
+    if (path === '/tags/query/availableActivityTagsAndProductIds') { const t = Number(q.get('tagIds')); return { productIdsByTagId: { [t]: [t * 10] } }; }
+    let s = {};
+    try { s = JSON.parse(q.get('s') || '{}'); } catch (_) {}
+    if (path === '/products/bookable-slots') {
+      const pid = ((s.activityProductIds || {}).$in || [])[0], f = FIELDS.find((x) => x[0] * 10 === pid);
+      const d = String((s.startDate || {}).$gte || '').slice(0, 10);
+      if (!f || !d) return { data: [] };
+      const day = new Date(d + 'T00:00:00').getTime(), out = [];
+      for (let h = 9; h < 22; h++) for (let c = 1; c <= f[2]; c++) out.push({ startDate: new Date(at(day, h)).toISOString(), endDate: new Date(at(day, h, 59)).toISOString(), bookableProductId: f[0] * 100 + c, linkedProductId: f[0] * 10 + 1, isAvailable: true });
+      return { data: out };
+    }
+    if (path === '/bookings') {
+      const ids = ((s.productId || {}).$in || []);
+      const from = Date.parse((s.startDate || {}).$gte || '');
+      const out = [];
+      ids.forEach((pid) => { for (let h = 9; h < 22; h++) { const t = from + h * H; if (rnd(pid + h * 31 + Math.floor(from / 864e5)) < (h >= 17 ? 0.75 : 0.35)) out.push({ productId: pid, startDate: new Date(t).toISOString(), endDate: new Date(t + H).toISOString(), status: 1 }); } });
+      return { data: out };
+    }
+    if (path === '/products') return { data: FIELDS.map(([id, , , pr]) => ({ id: id * 10 + 1, category1Price: pr })) };
+    return undefined;
+  }
+
+  /* ================================================================ Alma (student restaurants: server-rendered pages) */
+  const DISHES = {
+    soep: [['Tomatensoep met balletjes', ['Rund', 'Laag'], ['selderij']], ['Pompoensoep', ['Vegan', 'Heel laag'], ['selderij']], ['Erwtensoep met munt', ['Vegan', 'Heel laag'], []], ['Wortel-gembersoep', ['Vegan', 'Heel laag'], ['selderij']], ['Preisoep', ['Vegetarisch', 'Heel laag'], ['melk', 'selderij']]],
+    dag: [['Vol-au-vent met frietjes', ['Gevogelte', 'Gemiddeld'], ['gluten', 'melk', 'eieren']], ['Balletjes in tomatensaus met puree', ['Varken en rund', 'Hoog'], ['melk', 'selderij']], ['Kipcurry met rijst', ['Kip', 'Gemiddeld'], ['melk']], ['Vispannetje met puree', ['Vis', 'Gemiddeld'], ['vis', 'melk']], ['Stoofvlees met frietjes', ['Rund', 'Heel hoog'], ['gluten', 'mosterd']]],
+    veg: [['Groentelasagne', ['Vegetarisch', 'Laag'], ['gluten', 'melk']], ['Falafel met hummus en bulgur', ['Vegan', 'Heel laag'], ['gluten', 'sesam']], ['Linzencurry met naanbrood', ['Vegan', 'Heel laag'], ['gluten']], ['Quiche met prei en geitenkaas', ['Vegetarisch', 'Laag'], ['gluten', 'melk', 'eieren']], ['Veggie burger met wedges', ['Vegan', 'Laag'], ['gluten', 'soja']]],
+    pasta: [['Spaghetti bolognese', ['Rund', 'Hoog'], ['gluten', 'selderij']], ['Penne pesto met kerstomaat', ['Vegetarisch', 'Laag'], ['gluten', 'melk', 'noten']], ['Pasta carbonara', ['Varken', 'Gemiddeld'], ['gluten', 'melk', 'eieren']]],
+    salade: [['Salade met geitenkaas en honing', ['Vegetarisch', 'Laag'], ['melk', 'noten']], ['Caesarsalade met kip', ['Kip', 'Gemiddeld'], ['gluten', 'eieren', 'vis']], ['Bowl met tofu en edamame', ['Vegan', 'Heel laag'], ['soja', 'sesam']]],
+    dessert: [['Chocolademousse', [], ['melk', 'eieren']], ['Appelcrumble', [], ['gluten', 'melk']], ['Fruitsalade', [], []], ['Tiramisu', [], ['gluten', 'melk', 'eieren']]],
+  };
+  const ALG_IDS = { 206360: 'gluten', 1136: 'melk', 1131: 'eieren', 1137: 'noten', 1130: 'aardnoten', 1145: 'soja', 767: 'sesam', 766: 'selderij', 765: 'mosterd', 3431: 'vis' };
+  const ALMA_ADDR = { 'alma-1': ['Alma 1', 'Naamsestraat 98', '3000 Leuven'], 'alma-2': ['Alma 2', 'Van Evenstraat 2c', '3000 Leuven'], 'alma-3': ['Alma 3', 'Kasteelpark Arenberg 4', '3001 Heverlee'] };
+  const almaOpen = (slug, t) => { const wd = new Date(t).getDay(); return slug === 'alma-2' || (wd !== 0 && wd !== 6); };
+  const DN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
+  function alma(path, q) {
+    const m = /^\/nl\/restaurants\/([a-z0-9-]+)\/?$/.exec(path);
+    if (!m) return undefined;
+    const slug = m[1];
+    const date = q.get('date') || ymd(NOW);
+    const t = new Date(date + 'T12:00:00').getTime();
+    const no = new Set(q.getAll('allergie[]').map((x) => ALG_IDS[x]).filter(Boolean));
+    const seed = Number(date.replace(/-/g, '')) + slug.length * 7;
+    const pick = (list, k) => list[Math.floor(rnd(seed + k * 17) * list.length)];
+    const eur = (v) => '€ ' + v.toFixed(2).replace('.', ',');
+    let id = 0;
+    const dish = (d, price) => {
+      if (d[2].some((a) => no.has(a))) return '';
+      id++;
+      return `<div class="js-menu" id="d${seed}${id}"><h4>${d[0]}</h4><div class="absolute">${d[1].map((l) => `<img alt="${l}">`).join('')}</div>`
+        + `<span class="js-price" data-type="kul">${eur(price)}</span><span class="js-price" data-type="notKul">${eur(price * 1.25)}</span><span class="js-price" data-type="other">${eur(price * 1.6)}</span></div>`;
+    };
+    const cat = (n, inner) => (inner ? `<div id="c${n.length}${id}" class="text-custom-title">${n}</div>${inner}` : '');
+    const sub = (n) => `<div class="py-4"><div class="text-lg">${n}</div></div>`;
+    let body = '';
+    if (almaOpen(slug, t)) {
+      body += cat('Soep', dish(pick(DISHES.soep, 1), 1.2));
+      body += cat('Hoofdgerechten', sub('Dagschotel') + dish(pick(DISHES.dag, 2), 5.4) + sub('Veggie') + dish(pick(DISHES.veg, 3), 4.9) + sub('Pasta') + dish(pick(DISHES.pasta, 4), 4.6));
+      body += cat('Salades', dish(pick(DISHES.salade, 5), 4.8));
+      body += cat('Dessert', dish(pick(DISHES.dessert, 6), 1.9) + dish(pick(DISHES.dessert, 7), 1.9));
+    }
+    const days = Array.from({ length: 7 }, (_, i) => addD(TODAY, i));
+    const dl = (kind) => days.map((d) => { const open = almaOpen(slug, d); const v = !open ? 'Gesloten' : kind === 'warm' ? (slug === 'alma-2' ? '11:30 - 14:00 en 17:30 - 20:00' : '11:30 - 14:00') : '08:30 - 16:00'; return `<div><dt>${DN[new Date(d).getDay()]} ${new Date(d).getDate()}/${new Date(d).getMonth() + 1}</dt><dd>${v}</dd></div>`; }).join('');
+    const a = ALMA_ADDR[slug] || [slug, 'Leuven', ''];
+    return `<!doctype html><html><body><main>${body}
+      <h4>Openingsdagen</h4><div><div class="grow"><strong>Warme maaltijden</strong><dl>${dl('warm')}</dl></div><div class="grow"><strong>Snacks &amp; sandwiches</strong><dl>${dl('snack')}</dl></div></div>
+      <div class="relative"><div class="not-italic"><div>${a[1]}</div><div>${a[2]}</div></div><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a[0] + ' Leuven')}">Route</a></div>
+      </main></body></html>`;
+  }
+
+  /* ================================================================ Attesten (KU Loket) */
+  const ATT = () => {
+    const y = String(YEAR), prev = String(YEAR - 1), prog = 'Bachelor in de handelswetenschappen (Leuven)';
+    const a = (n, kind, desc, yr, txt) => ({ __metadata: {}, attestRequestId: String(n), attestationType: 'A' + n, attestationKind: kind, attestationDescription: desc, attestationLongText: txt || '', academicYear: yr, programme: '50001234', programmeDescription: prog, translationVisible: true, translation: false });
+    return [a(1, 'Insch_bewijs', 'Inschrijvingsbewijs', y), a(2, 'Insch_bewijs', 'Inschrijvingsbewijs', prev), a(3, 'Insch_bewijs_stp', 'Inschrijvingsbewijs met studiepunten', y), a(4, 'NMBS', 'Attest NMBS', y),
+      a(5, 'Betalingsbewijs', 'Betalingsbewijs studiegeld', y), a(6, 'Studiecurriculum', 'Studiecurriculum', y), a(7, 'Transcript', 'Transcript of records', prev)];
+  };
+
   /* ================================================================ the network */
   const portal = (p) => {
     if (p === 'user') return { givenName: ME.first, familyName: ME.last, userId: 'q0789012' };
@@ -490,7 +671,7 @@
     if (p === 'emails/unread') return { value: 4 };
     return undefined;
   };
-  const VERSION_INFO = () => ({ version: '4.21.0', news: { '4.21.0': ['Studieplek: zie meteen welke groepsruimtes de hele namiddag vrij zijn.', 'Rooster: tik op een lokaal voor de route.', 'Alles opent nog wat sneller.'] } });
+  const VERSION_INFO = () => ({ version: '4.39.0', built: NOW - 3 * H, builds: [{ v: '4.39.0', built: NOW - 3 * H }], news: { '4.39.0': ['Studieplek: pas de uren van je reservatie aan via ⋯.', 'Sport: zie meteen welke velden nog vrij zijn.', 'Alles opent nog wat sneller.'] } });
   const realFetch = W.fetch.bind(W);
   const json = (v, st) => new Response(v === null ? null : JSON.stringify(v), { status: st || (v === null ? 204 : 200), headers: { 'content-type': 'application/json' } });
   W.fetch = async (input, init) => {
@@ -504,7 +685,15 @@
       if (method !== 'GET') return json(null);
       v = portal(url.pathname.slice(12));
     } else if (url.hostname === 'kurt3.ghum.kuleuven.be') v = kurt(url.pathname, url.searchParams, method, body);
-    else if (url.hostname === 'ultra.edu.kuleuven.cloud') v = ultra(url.pathname, url.searchParams);
+    else if (url.hostname === 'ultra.edu.kuleuven.cloud') { v = ultra(url.pathname, url.searchParams); if (v === undefined) v = ultraMore(url.pathname); }
+    else if (/delcom\.nl$/.test(url.hostname)) v = sport(url.pathname, url.searchParams);
+    else if (/alma\.be$/.test(url.hostname)) { const h = alma(url.pathname, url.searchParams); if (h) return new Response(h, { status: 200, headers: { 'content-type': 'text/html' } }); }
+    else if (url.hostname === 'webwsp.aps.kuleuven.be' && /ZC_ST_ATTESTEN_SRV/.test(url.pathname)) {
+      if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'x-csrf-token': 'demo' } });
+      if (method === 'POST') return new Response(null, { status: 204 });
+      v = { d: { results: ATT() } };
+    }
+    else if (url.hostname === 'script.google.com') return json({ ok: true }); // feedback: stays in the demo, nothing is sent
     else if (/api\.github\.com$/.test(url.hostname) && /version\.json/.test(url.pathname)) return new Response(JSON.stringify(VERSION_INFO()), { status: 200 });
     else if (url.origin === location.origin) return realFetch(input, init);
     if (v === undefined) { console.warn('[demo] geen nepdata voor', method, url.href); return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } }); }
